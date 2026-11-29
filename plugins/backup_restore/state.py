@@ -535,7 +535,7 @@ def list_backups(destination):
 def main():
     parser = argparse.ArgumentParser(description=tr("ATM_PLUGIN_BACKUP_RESTORE_HELP_DESCRIPTION"))
     parser.add_argument("action", choices=("backup", "restore", "list", "verify", "users", "devices", "backup-users",
-                                          "apps-size", "backup-apps"))
+                                          "apps-size", "backup-apps", "backup-vscode", "restore-vscode"))
     parser.add_argument("--home", default=str(Path.home()))
     parser.add_argument("--destination")
     parser.add_argument("--home-base", default="/home")
@@ -550,9 +550,26 @@ def main():
     parser.add_argument("--all-users", action="store_true")
     parser.add_argument("--excludes")
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--vscode-root")
+    parser.add_argument("--codex-home")
     args = parser.parse_args()
     os.umask(0o077)
     try:
+        if args.action in ("backup-vscode", "restore-vscode"):
+            import vscode_backup
+            if args.user or args.all_users or args.path or args.target or not args.vscode_root or not args.codex_home:
+                raise ValueError(tr("ATM_PLUGIN_BACKUP_RESTORE_ARGS"))
+            if args.action == "backup-vscode":
+                if args.source:
+                    raise ValueError(tr("ATM_PLUGIN_BACKUP_RESTORE_ARGS"))
+                result = vscode_backup.backup(args.home, args.vscode_root, args.codex_home, args.destination,
+                                               args.media_root, args.mountinfo, args.mount_id, args.dry_run)
+            else:
+                if not args.source:
+                    raise ValueError(tr("ATM_PLUGIN_BACKUP_RESTORE_VSCODE_INVALID"))
+                result = vscode_backup.restore(args.source, args.home, args.vscode_root, args.codex_home, args.dry_run)
+            print(json.dumps(result, indent=2))
+            return 0
         if args.action in ("apps-size", "backup-apps"):
             import apps_backup
             if args.user or args.all_users or args.path or args.source or args.target:

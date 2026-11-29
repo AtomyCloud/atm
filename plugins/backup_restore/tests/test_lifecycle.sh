@@ -110,3 +110,18 @@ output="$(atm_backup_restore_menu <<< "$input")"
 cmp "$ATM_BACKUP_RESTORE_HOME_BASE/alpha/Documents/file" "$temp/all-restored/alpha/Documents/file"
 cmp "$ATM_BACKUP_RESTORE_HOME_BASE/beta/Documents/file" "$temp/all-restored/beta/Documents/file"
 printf 'PASS selected-user backup to simulated mounted device and actual all-user backup/verify/menu restore\n'
+
+(
+    atm_backup_restore_state() { printf 'STATE:'; printf ' <%s>' "$@"; printf '\n'; }
+    output="$(atm_backup_restore_install --action backup-vscode <<< n)"
+    [[ "$output" == *'--dry-run'* && "$output" == *'Cancelled'* ]]
+    output="$(atm_backup_restore_install --action restore-vscode --source '/tmp/fixture backup' <<< y)"
+    [[ "$output" == *'<restore-vscode>'* && "$output" == *'</tmp/fixture backup>'* && "$output" == *'.before-atm-restore-'* ]]
+    atm_backup_restore_select_destination() { ATM_BACKUP_RESTORE_DESTINATION_ARGS=(--destination "$temp/vscode-backups"); }
+    atm_backup_restore_run() { printf 'ACTION:'; printf ' <%s>' "$@"; printf '\n'; }
+    output="$(atm_backup_restore_vscode_menu <<< $'1\n2\n/tmp/fixture backup\n0')"
+    [[ "$output" == *'<backup-vscode>'* && "$output" == *'<restore-vscode> <--source> </tmp/fixture backup>'* ]]
+    output="$(atm_backup_restore_menu <<< $'4\n0\nx0')"
+    [[ "$output" == *'4) VS Code + Codex'* && "$output" == *'Create full backup (current)'* ]]
+)
+printf 'PASS VS Code submenu, CLI routes, confirmation and scope warning\n'

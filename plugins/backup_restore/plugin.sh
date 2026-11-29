@@ -6,11 +6,15 @@ if [[ -z "${ATM_PLUGIN_BACKUP_RESTORE_TITLE+x}" ]]; then
 fi
 
 atm_backup_restore_state() {
+    local scoped=()
+    if [[ "${1:-}" == backup-vscode || "${1:-}" == restore-vscode ]]; then
+        scoped=(--vscode-root "$ATM_BACKUP_RESTORE_VSCODE_ROOT" --codex-home "$ATM_BACKUP_RESTORE_CODEX_HOME")
+    fi
     atm_require_commands python3
     ATM_LANG="${ATM_LANG:-en-us}" PYTHONDONTWRITEBYTECODE=1 python3 -B "${BASH_SOURCE[0]%/*}/state.py" "$@" \
         --home "$ATM_BACKUP_RESTORE_HOME" --excludes "$ATM_BACKUP_RESTORE_EXCLUDES" \
         --home-base "$ATM_BACKUP_RESTORE_HOME_BASE" --media-root "$ATM_BACKUP_RESTORE_MEDIA_ROOT" \
-        --mountinfo "$ATM_BACKUP_RESTORE_MOUNTINFO"
+        --mountinfo "$ATM_BACKUP_RESTORE_MOUNTINFO" "${scoped[@]}"
 }
 
 atm_backup_restore_status() {
@@ -38,10 +42,16 @@ atm_backup_restore_run() {
     fi
     if [[ "${ATM_DRY_RUN:-0}" == 1 ]]; then dry_args=(--dry-run); fi
     case "$action" in
-        backup|restore|backup-apps)
+        backup|restore|backup-apps|backup-vscode|restore-vscode)
             printf '%s\n' "$(atm_t ATM_PLUGIN_BACKUP_RESTORE_WARNING)"
             if [[ "$action" == restore ]]; then
                 printf '%s\n' "$(atm_t ATM_PLUGIN_BACKUP_RESTORE_RESTORE_WARNING)"
+            fi
+            if [[ "$action" == backup-vscode || "$action" == restore-vscode ]]; then
+                printf '%s\n' "$(atm_t ATM_PLUGIN_BACKUP_RESTORE_VSCODE_WARNING)"
+            fi
+            if [[ "$action" == restore-vscode ]]; then
+                printf '%s\n' "$(atm_t ATM_PLUGIN_BACKUP_RESTORE_VSCODE_RESTORE_WARNING)"
             fi
             # Validate and show paths before asking, without creating files or logs.
             if ! atm_backup_restore_state "$action" "$@" --dry-run; then return 1; fi
@@ -61,7 +71,7 @@ atm_backup_restore_run() {
         atm_warn "$(atm_t ATM_PLUGIN_BACKUP_RESTORE_FAILED)"
         return 1
     fi
-    if [[ "$action" == backup || "$action" == restore || "$action" == backup-apps ]]; then
+    if [[ "$action" == backup || "$action" == restore || "$action" == backup-apps || "$action" == backup-vscode || "$action" == restore-vscode ]]; then
         atm_success "$(atm_t ATM_PLUGIN_BACKUP_RESTORE_DONE)"
     fi
 }
@@ -282,6 +292,29 @@ atm_backup_restore_list() {
     if [[ -n "$output" ]]; then printf '%s\n' "$output"; else atm_info "$(atm_t ATM_PLUGIN_BACKUP_RESTORE_NO_BACKUPS)"; fi
 }
 
+atm_backup_restore_vscode_menu() {
+    local choice="" source=""
+    while true; do
+        printf '\n%s\n1) %s\n2) %s\n0) %s\n%s ' \
+            "$(atm_t ATM_PLUGIN_BACKUP_RESTORE_VSCODE)" "$(atm_t ATM_PLUGIN_BACKUP_RESTORE_VSCODE_BACKUP)" \
+            "$(atm_t ATM_PLUGIN_BACKUP_RESTORE_VSCODE_RESTORE)" "$(atm_t ATM_MENU_BACK)" \
+            "$(atm_t ATM_PLUGIN_BACKUP_RESTORE_MAIN_CHOICE)"
+        read -r choice || return 0
+        case "$choice" in
+            1)
+                atm_backup_restore_select_destination || continue
+                atm_backup_restore_run backup-vscode "${ATM_BACKUP_RESTORE_DESTINATION_ARGS[@]}" || true ;;
+            2)
+                printf '%s ' "$(atm_t ATM_PLUGIN_BACKUP_RESTORE_VSCODE_SOURCE)"
+                read -r source || return 0
+                [[ -n "$source" ]] || continue
+                atm_backup_restore_run restore-vscode --source "$source" || true ;;
+            ''|0|b|B|q|Q) return 0 ;;
+            *) atm_warn "$(atm_t ATM_ERR_INVALID_OPTION)" ;;
+        esac
+    done
+}
+
 atm_backup_restore_path_entries() { return 0; }
 atm_backup_restore_remove() { atm_warn "$(atm_t ATM_PLUGIN_BACKUP_RESTORE_UNSUPPORTED)"; }
 atm_backup_restore_uninstall() { atm_backup_restore_remove; }
@@ -296,6 +329,7 @@ atm_backup_restore_menu() {
         printf '1) %s\n' "$(atm_t ATM_PLUGIN_BACKUP_RESTORE_CREATE)"
         printf '2) %s\n' "$(atm_t ATM_PLUGIN_BACKUP_RESTORE_RESTORE)"
         printf '3) %s\n' "$(atm_t ATM_PLUGIN_BACKUP_RESTORE_APPS)"
+        printf '4) %s\n' "$(atm_t ATM_PLUGIN_BACKUP_RESTORE_VSCODE)"
         printf '0) %s\n' "$(atm_t ATM_MENU_BACK)"
         printf 'q) %s\n' "$(atm_t ATM_MENU_EXIT)"
         printf '%s ' "$(atm_t ATM_PLUGIN_BACKUP_RESTORE_MAIN_CHOICE)"
@@ -304,6 +338,7 @@ atm_backup_restore_menu() {
             1) atm_backup_restore_prompt_backup || continue ;;
             2) atm_backup_restore_prompt_source restore || continue ;;
             3) atm_backup_restore_prompt_apps || continue ;;
+            4) atm_backup_restore_vscode_menu || continue ;;
             ''|0|b|B) return 0 ;;
             q|Q) exit 0 ;;
             *) atm_warn "$(atm_t ATM_ERR_INVALID_OPTION)"; continue ;;

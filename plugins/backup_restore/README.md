@@ -24,6 +24,7 @@ Version: 0.0.1
 1) 📦 Create backup
 2) 🔄 Restore backup
 3) Backup ATM / Apps (.tar.gz)
+4) VS Code + Codex: full backup / restore
 0) Back
 q) Exit
 Choose option [0]:
@@ -57,6 +58,89 @@ concurrent changes while copying. This is a file-level backup, not a filesystem
 snapshot; live databases and changing application files may be inconsistent.
 
 ## Storage
+
+### VS Code And Codex
+
+Option **4** opens **Create full backup (current)** and **Restore full backup**.
+Use a separate terminal: close VS Code and every Codex CLI/desktop instance first.
+The helper checks same-user Linux processes, rejects sockets/FIFOs/devices, and
+rechecks before publishing. It never terminates applications or deletes sockets.
+Process detection covers known executable names, not every renamed/wrapped
+process; keep applications closed and do not edit files during the operation.
+
+Backup follows `~/Apps/vscode/current` to a real sibling `code_X.Y.Z` directory.
+It includes the **whole active installation**, including `code`, `bin`, `data`,
+extensions, settings and workspace state. Other installed VS Code versions are
+not included. Missing/broken/escaping `current` links or missing portable `data`
+abort instead of guessing a version.
+
+The complete `CODEX_HOME` directory (default `~/.codex`) is also copied, including
+sessions, indices, SQLite databases and sidecars, configuration, plugins and
+credentials. If it is absent, a prominent warning and the manifest explicitly
+identify a VS Code-only backup; restoring that backup leaves existing Codex data
+untouched. **Credentials and private chats are included. This is unencrypted.**
+Protect the destination and review trust before restoring executable code/config.
+
+The existing destination picker offers `~/Apps/Backups`, mounted devices and a
+manual path. Source/destination overlap, symlinked roots, unavailable devices and
+insufficient space are refused. Private staging and SHA-256 inventories detect
+copy/content failures before publication. Only ordinary files, directories and
+symlinks are supported; symlinks are preserved without copying their targets.
+File bytes are preserved; ownership follows the restoring user and privileged
+mode bits are stripped. ACLs, xattrs, OS keyrings, external project files and
+system packages are not part of this application backup. Use a filesystem that
+supports Linux file modes and symlinks.
+
+The result is an **uncompressed snapshot folder**, separate from atool home
+snapshots and Apps TAR archives:
+
+```text
+~/Apps/Backups/atm-vscode-DATE-ID/
+  atm-vscode-backup.json
+  .gitignore
+  vscode/                 full contents of the selected code_X.Y.Z
+  codex/                  full CODEX_HOME, if present
+```
+
+For restore, select that complete folder in option 4, not its `vscode/data`
+subdirectory and not the generic option 2. Restoration stages and validates both
+trees, then replaces only the backed-up version under the destination VS Code
+root and the destination Codex home. It switches `current` to the restored
+version using a **relative link**. Other VS Code versions remain untouched.
+Existing version/Codex directories and the previous `current` link are retained
+beside their targets as `.before-atm-restore-DATE-ID`; the result lists them.
+This is replacement, not a merge of chat histories. Ordinary publication errors
+trigger rollback. SIGKILL, power loss and concurrent filesystem changes cannot be
+made atomic across the two roots; retain the source backup and inspect recovery
+paths after an interruption. Failed staging can leave empty parent directories.
+
+**First cross-user test: preserve original paths.** Moving from `/home/php` to
+`/home/atomy` does not rewrite conversation text, JSON, SQLite, configuration or
+symlinks inside the payload. ATM warns about the changed home/Codex location.
+Chat visibility, old workspace paths, credentials and extension compatibility
+must be tested manually. Reauthentication or a future targeted metadata migration
+may be needed; this option does not promise that Codex chats will immediately
+appear on another computer. Do not replace old path strings globally.
+
+Restore refuses OS/CPU architecture mismatches. Matching them does not guarantee
+compatible host libraries. It does not launch VS Code/Codex, install dependencies,
+rewrite the VS Code plugin manifest, or create global CLI/desktop launchers.
+For the first test, open `~/Apps/vscode/current/bin/code` directly. Customize the
+roots below when your ATM installation or CODEX_HOME uses another location.
+
+```bash
+# Preview or create on the source computer, after closing the applications:
+atm --dry-run install backup_restore --action backup-vscode
+atm install backup_restore --action backup-vscode
+
+# On the destination computer, use the complete snapshot folder:
+atm --dry-run install backup_restore --action restore-vscode --source /mnt/backup/atm-vscode-DATE-ID
+atm install backup_restore --action restore-vscode --source /mnt/backup/atm-vscode-DATE-ID
+```
+
+All actions still require confirmation, except no-write dry-run. Do not overwrite
+or merge an existing destination `.codex` manually: use the retained recovery
+directory to preserve conversations already created on the destination computer.
 
 ### ATM / Apps Archive
 
@@ -238,6 +322,8 @@ Environment/config overrides:
 | `ATM_BACKUP_RESTORE_HOME_BASE` | `/home` |
 | `ATM_BACKUP_RESTORE_MEDIA_ROOT` | `/media/$USER` |
 | `ATM_BACKUP_RESTORE_MOUNTINFO` | `/proc/self/mountinfo` (fixture override for tests) |
+| `ATM_BACKUP_RESTORE_VSCODE_ROOT` | `$ATM_APPS_DIR/vscode` (source and restore root; detects `current` for backup) |
+| `ATM_BACKUP_RESTORE_CODEX_HOME` | `$CODEX_HOME`, or `$ATM_BACKUP_RESTORE_HOME/.codex` when unset |
 
 Use the normal account. No automatic privileged access to other users is offered.
 
@@ -259,8 +345,8 @@ Still not ported: privileged root access, remote SSH/rclone
 transfers, GPG/age/rclone-crypt, retention deletion, snapshot hardlinks, mirror
 deletion, original system installer, and original locales. Existing local
 atool snapshots can be restored as described above. This is not a complete
-replacement for every original atool option. New ATM UI labels are en-us only
-during development.
+replacement for every original atool option. Plugin messages are available in
+all 11 supported runtime languages.
 
 ## Validation
 

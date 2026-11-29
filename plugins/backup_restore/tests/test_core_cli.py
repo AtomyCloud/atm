@@ -57,6 +57,7 @@ class CoreTests(unittest.TestCase):
             self.assertIn("1) 📦 Create backup", menu)
             self.assertIn("2) 🔄 Restore backup", menu)
             self.assertIn("3) Backup ATM / Apps", menu)
+            self.assertIn("4) VS Code + Codex", menu)
             self.assertIn("Version: 0.0.1", menu)
             flow = run([], "14\n1\n0\n3\n0\nxq\n")
             self.assertIn("Choose user option [q]:", flow)
