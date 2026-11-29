@@ -46,6 +46,20 @@ as the normal destination account. Do not reopen applications during the repair.
 Known same-user executable names are checked through `/proc`; renamed wrappers
 are not exhaustively detected. No process is killed automatically.
 
+Some ordinary Linux services deny access to `/proc/PID/exe` even for the same
+user. The tool falls back to `comm` and the first `cmdline` entry (program name),
+without displaying command arguments. Either name identifying VS Code/Codex
+blocks repair. A service identified as unrelated does not block merely because
+its executable link is restricted. These name checks are a precaution, not a
+guarantee against renamed applications or an application starting during repair.
+
+If no name can be read for a process that still exists, repair remains blocked
+and reports its PID. Inspect it with `ps -p PID -o pid=,comm=` (replace `PID` with
+the reported number), close related applications normally and retry. Do not use
+sudo, kill unrelated services or bypass the guard. An older script's generic
+`Cannot check same-user processes` error requires the updated script on the
+destination computer; it does not indicate database corruption.
+
 Run from an updated ATM checkout containing `scripts/codex_repair_paths.py`.
 The Python file is standalone and can also be invoked by its absolute path.
 

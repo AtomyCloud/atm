@@ -23,6 +23,7 @@ FORMAT = "atm-codex-path-repair-v1"
 FIELDS = {"threads": ("rollout_path", "cwd"), "project_roots": ("path",)}
 KEYS = {"threads": ("id",), "project_roots": ("project_id", "position")}
 TIMEOUT = 5
+APPLICATIONS = {"code", "code-insiders", "codex", "codex-desktop", "chatgpt"}
 
 
 def absolute(value):
@@ -49,6 +50,43 @@ def owned(path, directory=False):
         raise ValueError("Expected an unlinked path owned by the current user: " + str(path))
 
 
+def process_names(item):
+    try:
+        name = Path(os.readlink(item / "exe")).name.removesuffix(" (deleted)").lower()
+        if name:
+            return {name}
+    except (FileNotFoundError, ProcessLookupError, PermissionError):
+        pass
+
+    # Linux may deny exe even for same-UID services (e.g. ssh-agent).
+    # Use both available names; command arguments must never enter diagnostics.
+    names = set()
+    try:
+        with (item / "comm").open("rb") as stream:
+            name = os.fsdecode(stream.read(256)).rstrip("\n").lower()
+        if name:
+            names.add(name)
+    except (FileNotFoundError, ProcessLookupError, PermissionError):
+        pass
+    try:
+        with (item / "cmdline").open("rb") as stream:
+            first, separator, _ = stream.read(4096).partition(b"\0")
+        if first and separator:
+            name = Path(os.fsdecode(first)).name.lower()
+            if name:
+                names.add(name)
+    except (FileNotFoundError, ProcessLookupError, PermissionError):
+        pass
+    if names:
+        return names
+    item.stat()  # A process that disappeared is handled by idle().
+    raise ValueError(
+        f"Cannot identify same-user process PID {item.name}: exe, comm and cmdline "
+        f"are unavailable or empty. Inspect with: ps -p {item.name} -o pid=,comm=. "
+        "Close VS Code/Codex and retry from a normal terminal; do not use sudo."
+    )
+
+
 def idle(proc=Path("/proc")):
     if not proc.is_dir():
         raise ValueError("Accessible Linux /proc is required. Close VS Code and Codex first.")
@@ -59,13 +97,15 @@ def idle(proc=Path("/proc")):
         try:
             if item.stat().st_uid != os.getuid():
                 continue
-            name = Path(os.readlink(item / "exe")).name.removesuffix(" (deleted)").lower()
-            if name in ("code", "code-insiders", "codex", "codex-desktop", "chatgpt"):
+            for name in sorted(process_names(item) & APPLICATIONS):
                 found.append(f"{name} (PID {item.name})")
         except (FileNotFoundError, ProcessLookupError):
             continue
         except PermissionError:
-            raise ValueError("Cannot check same-user processes; refusing to continue.") from None
+            raise ValueError(
+                f"Cannot inspect process PID {item.name}; refusing to continue. "
+                f"Inspect with: ps -p {item.name} -o pid=,comm=. Do not use sudo."
+            ) from None
     if found:
         raise ValueError("Close these applications normally, then retry: " + ", ".join(found[:20]))
 

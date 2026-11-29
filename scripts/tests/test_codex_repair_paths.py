@@ -223,6 +223,104 @@ class CodexRepairTests(unittest.TestCase):
                 repair.idle(self.proc)
         self.assertFalse((self.codex / "path-repair-backups").exists())
 
+    def test_restricted_exe_for_unrelated_service_does_not_block_repair(self):
+        item = self.proc / "123"
+        item.mkdir()
+        (item / "comm").write_text("ssh-agent\n")
+        (item / "cmdline").write_bytes(b"/usr/bin/ssh-agent\0code\0codex\0")
+        with mock.patch.object(repair.os, "readlink", side_effect=PermissionError):
+            repair.idle(self.proc)
+            folder = self.apply()
+        self.assertTrue((folder / "before.sqlite").is_file())
+        self.assertEqual(self.preview()["changes"], [])
+
+    def test_restricted_exe_uses_either_name_to_block_applications(self):
+        item = self.proc / "123"
+        item.mkdir()
+        for name in sorted(repair.APPLICATIONS):
+            for comm, argv0 in ((name, "/fixture/unrelated"), ("unrelated", "/fixture/" + name)):
+                with self.subTest(comm=comm, argv0=argv0):
+                    (item / "comm").write_text(comm + "\n")
+                    (item / "cmdline").write_bytes(os.fsencode(argv0) + b"\0private-argument\0")
+                    with mock.patch.object(repair.os, "readlink", side_effect=PermissionError):
+                        with self.assertRaisesRegex(ValueError, "Close these") as caught:
+                            repair.idle(self.proc)
+                    self.assertIn(name + " (PID 123)", str(caught.exception))
+                    self.assertNotIn("private-argument", str(caught.exception))
+
+    def test_one_available_fallback_is_sufficient(self):
+        item = self.proc / "123"
+        item.mkdir()
+        original_open = Path.open
+        for available in ("comm", "cmdline"):
+            def restricted_open(path, *args, **kwargs):
+                if path.parent == item and path.name != available:
+                    raise PermissionError
+                return original_open(path, *args, **kwargs)
+            for name in ("gpg-agent", "codex"):
+                (item / "comm").write_text(name + "\n")
+                (item / "cmdline").write_bytes(os.fsencode("/fixture/" + name) + b"\0")
+                with self.subTest(available=available, name=name):
+                    with mock.patch.object(repair.os, "readlink", side_effect=PermissionError), \
+                            mock.patch.object(Path, "open", restricted_open):
+                        if name == "codex":
+                            with self.assertRaisesRegex(ValueError, "Close these"):
+                                repair.idle(self.proc)
+                        else:
+                            repair.idle(self.proc)
+
+    def test_unidentified_process_refuses_with_pid_before_database_changes(self):
+        item = self.proc / "123"
+        item.mkdir()
+        before = self.dump()
+        original_open = Path.open
+        for reason in (PermissionError, FileNotFoundError):
+            def unavailable_open(path, *args, **kwargs):
+                if path.parent == item:
+                    raise reason
+                return original_open(path, *args, **kwargs)
+            with self.subTest(reason=reason), mock.patch.object(repair.os, "readlink", side_effect=reason), \
+                    mock.patch.object(Path, "open", unavailable_open):
+                with self.assertRaisesRegex(ValueError, "Cannot identify same-user process PID 123") as caught:
+                    self.apply()
+                self.assertIn("ps -p 123 -o pid=,comm=", str(caught.exception))
+        self.assertEqual(self.dump(), before)
+        self.assertFalse((self.codex / "path-repair-backups").exists())
+
+    def test_empty_names_and_truncated_argv0_do_not_identify_process(self):
+        item = self.proc / "123"
+        item.mkdir()
+        (item / "comm").write_text("\n")
+        for cmdline in (b"", b"\0", b"/\0", b"x" * 5000 + b"\0"):
+            (item / "cmdline").write_bytes(cmdline)
+            with self.subTest(cmdline_length=len(cmdline)), self.assertRaisesRegex(ValueError, "PID 123"):
+                repair.idle(self.proc)
+
+    def test_process_that_exits_during_inspection_is_ignored(self):
+        item = self.proc / "123"
+        item.mkdir()
+        def exited(_):
+            item.rmdir()
+            raise ProcessLookupError
+        with mock.patch.object(repair.os, "readlink", side_effect=exited):
+            repair.idle(self.proc)
+
+    def test_missing_exe_with_live_process_still_uses_names(self):
+        item = self.proc / "123"
+        item.mkdir()
+        (item / "comm").write_text("Code\n")
+        with self.assertRaisesRegex(ValueError, "code \\(PID 123\\)"):
+            repair.idle(self.proc)
+
+    def test_deleted_executable_still_blocks_and_other_users_are_skipped(self):
+        item = self.proc / "123"
+        item.mkdir()
+        (item / "exe").symlink_to("/fixture/codex (deleted)")
+        with self.assertRaisesRegex(ValueError, "Close these"):
+            repair.idle(self.proc)
+        with mock.patch.object(repair.os, "getuid", return_value=os.getuid() + 1):
+            repair.idle(self.proc)
+
     def test_paths_schema_hardlinks_and_symlinks_fail_closed(self):
         with closing(repair.connect(self.path)) as db:
             with self.assertRaises(ValueError):
