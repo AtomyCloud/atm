@@ -122,6 +122,12 @@ must be tested manually. Reauthentication or a future targeted metadata migratio
 may be needed; this option does not promise that Codex chats will immediately
 appear on another computer. Do not replace old path strings globally.
 
+After diagnosing old absolute SQLite references, an optional standalone
+[Codex path repair tool](../../scripts/CODEX-PATH-REPAIR.md) can adapt selected
+metadata on the destination computer. It previews by default, backs up SQLite
+before updates, leaves missing files unchanged and supports metadata-only undo.
+This is a separate manual step; the plugin's preserve-original restore is unchanged.
+
 Restore refuses OS/CPU architecture mismatches. Matching them does not guarantee
 compatible host libraries. It does not launch VS Code/Codex, install dependencies,
 rewrite the VS Code plugin manifest, or create global CLI/desktop launchers.
