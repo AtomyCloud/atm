@@ -178,6 +178,17 @@ def existing(path, directory):
     return path.is_dir() if directory else path.is_file()
 
 
+def rollout_file(path):
+    if existing(path, False):
+        return path
+    # Codex can keep a logical .jsonl path in SQLite after compressing the file.
+    if path.suffix == ".jsonl" and not path.exists():
+        compressed = path.with_name(path.name + ".zst")
+        if existing(compressed, False):
+            return compressed
+    return None
+
+
 def repair_plan(db, old_home, new_home, old_codex, codex, project_maps=()):
     tables = validate(db)
     if within(new_home, old_home) or within(old_home, new_home):
@@ -212,11 +223,15 @@ def repair_plan(db, old_home, new_home, old_codex, codex, project_maps=()):
                 counts[label + ".old_reference"] += 1
                 if rollout and target.relative_to(codex).parts[:1] not in (("sessions",), ("archived_sessions",)):
                     raise ValueError("Unexpected rollout outside sessions/archived_sessions.")
-                if not existing(target, not rollout):
+                payload = rollout_file(target) if rollout else None
+                available = payload is not None if rollout else existing(target, True)
+                if not available:
                     counts[label + ".missing_target"] += 1
                     if not rollout:
                         missing_dirs.add(str(target))
                     continue
+                if rollout and payload.name.endswith(".jsonl.zst"):
+                    counts[label + ".compressed_target"] += 1
                 changes.append({"table": table, "column": column, "key": list(row[:len(keys)]),
                                 "before": before, "after": str(target)})
                 counts[label + ".repairable"] += 1

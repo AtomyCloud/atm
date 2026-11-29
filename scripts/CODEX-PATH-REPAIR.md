@@ -16,7 +16,8 @@ new homes and does not accept an override for the destination login home.
 Only these SQLite fields are eligible:
 
 - `threads.rollout_path`: rebase the old Codex home to the restored Codex home,
-  only when the corresponding file exists under `sessions` or `archived_sessions`.
+  only when the corresponding file exists under `sessions` or `archived_sessions`,
+  either as the recorded file or its `.jsonl.zst` compressed counterpart.
 - `threads.cwd`: rebase the old account home to the new home, only for existing
   directories. Explicit project mappings can handle a changed folder layout.
 - `project_roots.path`: same directory mapping, when that table is present.
@@ -25,8 +26,17 @@ Missing files/directories are counted and left unchanged. No placeholder session
 or project directories are created. A missing target does not prove that a record
 is a user-visible chat; the database can also contain subagent/exec records.
 
+Codex may record `rollout-name.jsonl` in SQLite while storing only
+`rollout-name.jsonl.zst`. The repair recognizes that exact sibling, preserving the
+logical `.jsonl` filename in SQLite. It does not decompress, rename, create or
+rewrite the session file. An explicitly recorded `.jsonl.zst` suffix also stays
+unchanged. Symlinks are refused and directories are not accepted as payloads.
+File presence is checked, not the compressed stream's integrity or completeness.
+If neither representation exists, the path is still left unchanged even when
+paginated turns/items exist in `thread_history_*.sqlite`.
+
 Messages, IDs, titles, timestamps, account/provider fields, permissions, auth,
-configuration, JSONL session files, session indices, symlinks and VS Code files
+configuration, JSONL/Zstandard session files, session indices, symlinks and VS Code files
 are not rewritten. Metadata inside JSONL files remains unchanged for this first
 repair. The tool does not start Codex, request sign-in or bypass account access.
 If a schema trigger attempts an unrelated write, the transaction is refused.
@@ -76,10 +86,18 @@ and missing project directories, not chat contents or credentials. It does not
 create a backup or issue SQL updates. SQLite can manage shared-memory sidecars
 when reading an existing WAL database; this is not an immutable forensic reader.
 
-For the reported restore, 443 old rollout references and 417 existing destination
-files suggest **417 eligible rollout path updates**, assuming the files have not
-changed. The other 26 references remain intact. Directory-field totals are
-reported separately and depend on which projects exist on the destination.
+Earlier diagnostics checked only literal `.jsonl` paths and could incorrectly
+report compressed sessions as missing. Rerun preview using the updated tool;
+`threads.rollout_path.compressed_target` counts eligible paths with compressed
+storage. The metadata update preserves the original filename representation.
+Missing-target counters now mean neither recognized representation was found.
+Directory-field totals remain separate and depend on existing destination projects.
+The earlier read-only command's `rollout_exists: false` alone is not a failure:
+that command does not check the `.zst` sibling, even after a successful repair.
+
+After a partial repair, rerunning skips already corrected paths and can repair
+the remaining compressed sessions. Preserve every recovery directory: undo of a
+second repair reverts only that repair, not the earlier successful changes.
 
 If project paths also changed beyond the username, provide the actual mapping:
 
@@ -149,6 +167,14 @@ guarantee visibility: extension versions, project filters, account/provider
 context, stale JSONL metadata and genuinely missing session files may still matter.
 Do not globally replace path strings or delete the database to force a rebuild.
 
+Paginated history can also live in `thread_history_*.sqlite`; this utility does
+not modify or replace that database. Counts of restored turns/items help compare
+backups but do not alone prove byte-for-byte completeness. Older backups can have
+fewer turns than a source account that has continued to be used. Do not overwrite
+a destination history database to repair metadata paths. A still-old `cwd` means
+its rebased project directory is absent; restore the project or use an explicit
+mapping to its real existing location. The utility does not invent directories.
+
 ## 5. Undo Metadata Changes
 
 Close applications again. Replace the example with the recovery directory printed
@@ -175,7 +201,7 @@ python3 -B -m unittest discover -s scripts/tests -p 'test_codex_repair_paths.py'
 ```
 
 Tests use temporary fake homes, transcripts and databases. They cover WAL backup,
-preview/no-op, migration, explicit project mappings, missing files, process guards,
+preview/no-op, migration, compressed rollouts, explicit project mappings, missing files, process guards,
 transaction rollback, trigger restrictions, preservation of unrelated data and
 undo after new chats. Real cross-computer Codex UI acceptance remains pending.
 

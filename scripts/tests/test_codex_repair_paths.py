@@ -85,6 +85,112 @@ class CodexRepairTests(unittest.TestCase):
         self.assertEqual(before, {p: repair.digest(p) for p in self.codex.rglob("*") if p.is_file()})
         self.assertFalse((self.codex / "path-repair-backups").exists())
 
+    def test_compressed_rollout_preview_and_reversible_apply_preserve_payloads(self):
+        plain = self.sessions / "one.jsonl"
+        compressed = plain.with_name(plain.name + ".zst")
+        plain.unlink()
+        compressed.write_bytes(b"fixture compressed payload, never decoded by repair")
+        history = self.codex / "thread_history_1.sqlite"
+        with sqlite3.connect(history) as db:
+            db.execute("CREATE TABLE thread_items (thread_id TEXT, item_json TEXT)")
+            db.execute("INSERT INTO thread_items VALUES (?,?)", ("a", '{"text":"/home/php"}'))
+        hashes = {p: repair.digest(p) for p in (compressed, history)}
+        before = self.dump()
+        plan = self.preview()
+        self.assertEqual(self.dump(), before)
+        self.assertEqual(plan["counts"]["threads.rollout_path.compressed_target"], 1)
+        change = next(c for c in plan["changes"] if c["key"] == ["a"] and c["column"] == "rollout_path")
+        self.assertEqual(change["after"], str(plain))
+        folder = self.apply(plan)
+        self.assertEqual(self.preview()["changes"], [])
+        planner = lambda db: repair.undo_plan(db, folder, self.path, self.home, self.codex)
+        with closing(repair.connect(self.path)) as db:
+            undo = planner(db)
+        self.apply(undo, planner)
+        self.assertEqual(self.dump(), before)
+        self.assertEqual(hashes, {p: repair.digest(p) for p in hashes})
+        self.assertFalse(plain.exists())
+
+    def test_compressed_rollout_refuses_symlinks_and_linked_parents(self):
+        plain = self.sessions / "one.jsonl"
+        compressed = plain.with_name(plain.name + ".zst")
+        plain.unlink()
+        for destination in (self.sessions / "two.jsonl", self.sessions / "absent"):
+            compressed.symlink_to(destination)
+            with self.assertRaisesRegex(ValueError, "Linked"):
+                self.preview()
+            compressed.unlink()
+        linked = self.codex / "sessions/linked"
+        linked.symlink_to(self.sessions, target_is_directory=True)
+        with self.assertRaisesRegex(ValueError, "Linked"):
+            repair.rollout_file(linked / "missing.jsonl")
+
+    def test_compressed_rollout_requires_regular_file_and_exact_suffix(self):
+        plain = self.sessions / "missing.jsonl"
+        for suffix in (".gz", ".zst.tmp", ".zst.zst"):
+            other = plain.with_name(plain.name + suffix)
+            other.write_bytes(b"unrecognized fixture")
+            self.assertIsNone(repair.rollout_file(plain))
+            other.unlink()
+        compressed = plain.with_name(plain.name + ".zst")
+        compressed.mkdir()
+        self.assertIsNone(repair.rollout_file(plain))
+        compressed.rmdir()
+        compressed.write_bytes(b"fixture")
+        plain.mkdir()
+        self.assertIsNone(repair.rollout_file(plain))
+        plain.rmdir()
+        self.assertEqual(repair.rollout_file(plain), compressed)
+        plain.write_bytes(b"plain takes precedence")
+        self.assertEqual(repair.rollout_file(plain), plain)
+
+    def test_compressed_payload_disappearing_during_backup_blocks_commit(self):
+        plain = self.sessions / "one.jsonl"
+        compressed = plain.with_name(plain.name + ".zst")
+        plain.unlink()
+        compressed.write_bytes(b"fixture")
+        before = self.dump()
+        original = repair.backup
+        def disappearing(*args):
+            result = original(*args)
+            compressed.unlink()
+            return result
+        with mock.patch.object(repair, "backup", side_effect=disappearing):
+            with self.assertRaisesRegex(ValueError, "Files changed"):
+                self.apply()
+        self.assertEqual(self.dump(), before)
+
+    def test_archived_compressed_rollouts_and_explicit_zstd_paths(self):
+        archived = self.codex / "archived_sessions"
+        archived.mkdir()
+        (archived / "old.jsonl.zst").write_bytes(b"fixture archived storage")
+        for name in ("old.jsonl", "old.jsonl.zst"):
+            with sqlite3.connect(self.path) as db:
+                db.execute("UPDATE threads SET rollout_path=? WHERE id='a'",
+                           (str(self.old / "custom-codex/archived_sessions" / name),))
+            with closing(repair.connect(self.path)) as db:
+                plan = repair.repair_plan(db, self.old, self.home, self.old / "custom-codex", self.codex)
+            self.assertEqual(plan["counts"]["threads.rollout_path.compressed_target"], 1)
+            paths = [c["after"] for c in plan["changes"] if c["column"] == "rollout_path"]
+            self.assertEqual(paths, [str(archived / name)])
+
+    def test_second_repair_finds_compressed_target_without_remapping_finished_rows(self):
+        first = self.apply()
+        compressed = self.sessions / "missing.jsonl.zst"
+        compressed.write_bytes(b"fixture compressed session available after first repair")
+        plan = self.preview()
+        self.assertEqual(len(plan["changes"]), 1)
+        self.assertEqual(plan["changes"][0]["key"], ["b"])
+        self.assertEqual(plan["changes"][0]["column"], "rollout_path")
+        self.assertEqual(plan["counts"]["threads.rollout_path.compressed_target"], 1)
+        self.assertIn(str(self.home / "projects/missing"), plan["missing_project_directories"])
+        second = self.apply(plan)
+        self.assertNotEqual(first, second)
+        self.assertEqual(self.preview()["changes"], [])
+        with closing(repair.connect(self.path)) as db:
+            self.assertEqual(db.execute("SELECT cwd FROM threads WHERE id='b'").fetchone()[0],
+                             str(self.old / "projects/missing"))
+
     def test_apply_snapshot_integrity_and_preserved_conversations(self):
         original, payload = self.dump(), self.payload()
         folder = self.apply()
