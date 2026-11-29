@@ -119,8 +119,14 @@ printf 'PASS selected-user backup to simulated mounted device and actual all-use
     [[ "$output" == *'<restore-vscode>'* && "$output" == *'</tmp/fixture backup>'* && "$output" == *'.before-atm-restore-'* ]]
     atm_backup_restore_select_destination() { ATM_BACKUP_RESTORE_DESTINATION_ARGS=(--destination "$temp/vscode-backups"); }
     atm_backup_restore_run() { printf 'ACTION:'; printf ' <%s>' "$@"; printf '\n'; }
-    output="$(atm_backup_restore_vscode_menu <<< $'1\n2\n/tmp/fixture backup\n0')"
+    atm_backup_restore_state() { printf 'fixture-user\t/tmp/fixture-home\n'; }
+    output="$(atm_backup_restore_vscode_menu <<< $'1\n1\n2\n1\n/tmp/fixture backup\n0')"
     [[ "$output" == *'<backup-vscode>'* && "$output" == *'<restore-vscode> <--source> </tmp/fixture backup>'* ]]
+    [[ "$output" == *'<--user> <fixture-user>'* && "$output" == *'User selection to Restore VS Code'* ]]
+    output="$(atm_backup_restore_vscode_menu <<< $'1\nm\nalternate-user\n0')"
+    [[ "$output" == *'<backup-vscode> <--user> <alternate-user>'* ]]
+    output="$(atm_backup_restore_vscode_menu <<< $'1\nq\n2\nq\n0')"
+    [[ "$output" != *'ACTION:'* ]]
     output="$(atm_backup_restore_menu <<< $'4\n0\nx0')"
     [[ "$output" == *'4) VS Code + Codex'* && "$output" == *'Create full backup (current)'* ]]
 )

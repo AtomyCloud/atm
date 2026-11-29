@@ -6,10 +6,18 @@ network, package installation, sudo or third-party Python dependency is used.
 This is a local recovery utility, **not an official OpenAI migration command**.
 Codex's internal schema can change; unfamiliar schemas are refused.
 
-The tool is separate from the Backup & Restore plugin. The plugin still preserves
-original files and paths by default. Run this utility only on the restored copy,
-never on the original computer/account. It refuses identical/overlapping old and
-new homes and does not accept an override for the destination login home.
+The engine is shared with the Backup & Restore plugin, which now automatically
+repairs supported Codex path metadata in its verified staging copy before
+publishing a cross-user restore. Its normal restore confirmation covers that
+repair. It derives the source from the backup manifest and the destination from
+the selected OS account; no hardcoded source username is needed. See the
+[plugin guide](../plugins/backup_restore/README.md#vs-code-and-codex) for its menus,
+scope, recovery records and `--preserve-codex-paths` opt-out.
+
+This manual CLI remains available for diagnosis, additional project mappings and
+undo. Run it only on the restored copy, never on the original computer/account.
+The manual migration command refuses identical/overlapping old and new homes
+and does not accept an override for the destination login home.
 
 ## What Changes
 
@@ -71,7 +79,14 @@ sudo, kill unrelated services or bypass the guard. An older script's generic
 destination computer; it does not indicate database corruption.
 
 Run from an updated ATM checkout containing `scripts/codex_repair_paths.py`.
-The Python file is standalone and can also be invoked by its absolute path.
+That file is a compatibility entry point requiring
+`plugins/backup_restore/codex_paths.py` in the same checkout. The latter is the
+standalone standard-library engine and can be run directly by absolute path,
+including from an independently downloaded plugin:
+
+```bash
+python3 -B "$HOME/Apps/atm/plugins/backup_restore/codex_paths.py" --help
+```
 
 ## 2. Preview
 
@@ -203,7 +218,9 @@ python3 -B -m unittest discover -s scripts/tests -p 'test_codex_repair_paths.py'
 Tests use temporary fake homes, transcripts and databases. They cover WAL backup,
 preview/no-op, migration, compressed rollouts, explicit project mappings, missing files, process guards,
 transaction rollback, trigger restrictions, preservation of unrelated data and
-undo after new chats. Real cross-computer Codex UI acceptance remains pending.
+undo after new chats. The user validated the manual cross-computer repair,
+including compressed rollouts: all expected histories appeared in VS Code.
+Acceptance of the newly automated plugin flow remains a separate manual test.
 
 Official context: [Codex state locations](https://learn.chatgpt.com/docs/config-file/config-advanced#config-and-state-locations)
 and [environment variables](https://learn.chatgpt.com/docs/config-file/environment-variables).

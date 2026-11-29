@@ -1,20 +1,24 @@
 """Offline VS Code/current and Codex snapshots; never execute restored code."""
 
 import json
+from contextlib import closing
 import os
 from pathlib import Path
 import platform
+import pwd
 import re
 import shutil
 import signal
+import sqlite3
 import stat
 import sys
 import tempfile
 import uuid
 
 from state import (MAX_METADATA_SIZE, PROTECTED, absolute, copy_entry, inside,
-                   inventory, no_links, stamp, tr, validate_device)
+                   inventory, no_links, stamp, tr, username, validate_device)
 from apps_backup import capacity
+import codex_paths
 
 MANIFEST = "atm-vscode-backup.json"
 VERSION = re.compile(r"code_[0-9]+\.[0-9]+\.[0-9]+")
@@ -28,7 +32,22 @@ def directory(value):
     return path
 
 
-def idle(proc=Path("/proc")):
+def account(user=None, home=None, restoring=False):
+    if os.getuid() == 0 or os.geteuid() != os.getuid() or os.environ.get("SUDO_USER"):
+        raise ValueError(tr("ATM_PLUGIN_BACKUP_RESTORE_USER_ONLY"))
+    try:
+        entry = pwd.getpwnam(username(user)) if user else pwd.getpwuid(os.getuid())
+    except KeyError:
+        raise ValueError(tr("ATM_PLUGIN_BACKUP_RESTORE_HOME_NOT_FOUND", user=user)) from None
+    if entry.pw_uid == 0 or (restoring and entry.pw_uid != os.getuid()):
+        raise ValueError(tr("ATM_PLUGIN_BACKUP_RESTORE_VSCODE_ACCOUNT_REQUIRED", user=entry.pw_name))
+    path = directory(home if entry.pw_uid == os.getuid() and home else entry.pw_dir)
+    if path == Path("/") or path.stat().st_uid != entry.pw_uid:
+        raise ValueError(tr("ATM_PLUGIN_BACKUP_RESTORE_HOME_NOT_FOUND", user=entry.pw_name))
+    return entry, path
+
+
+def idle(proc=Path("/proc"), uid=None):
     if not proc.is_dir():
         raise ValueError(tr("ATM_PLUGIN_BACKUP_RESTORE_VSCODE_PROCESS_CHECK"))
     blocked = []
@@ -36,14 +55,13 @@ def idle(proc=Path("/proc")):
         if not item.name.isdigit():
             continue
         try:
-            if item.stat().st_uid != os.getuid():
+            if item.stat().st_uid != (os.getuid() if uid is None else uid):
                 continue
-            executable = Path(os.readlink(item / "exe")).name.removesuffix(" (deleted)").lower()
-            if executable in ("code", "code-insiders", "codex", "codex-desktop", "chatgpt"):
+            for executable in sorted(codex_paths.process_names(item) & codex_paths.APPLICATIONS):
                 blocked.append(f"{executable} (PID {item.name})")
         except (FileNotFoundError, ProcessLookupError):
             continue
-        except PermissionError:
+        except (PermissionError, ValueError):
             raise ValueError(tr("ATM_PLUGIN_BACKUP_RESTORE_VSCODE_PROCESS_CHECK")) from None
     if blocked:
         raise ValueError(tr("ATM_PLUGIN_BACKUP_RESTORE_VSCODE_BUSY", processes=", ".join(blocked[:20])))
@@ -119,7 +137,10 @@ def sources(home, vscode_root, codex_home):
 def backup(home, vscode_root, codex_home, destination, media_root, mountinfo,
            mount_id=None, dry_run=False, proc=Path("/proc")):
     home, root, current, active, codex = sources(home, vscode_root, codex_home)
-    idle(proc)
+    def check_idle():
+        uid = home.stat().st_uid
+        idle(proc) if uid == os.getuid() else idle(proc, uid)
+    check_idle()
     if not destination:
         raise ValueError(tr("ATM_PLUGIN_BACKUP_RESTORE_DESTINATION_REQUIRED"))
     destination = absolute(destination)
@@ -154,7 +175,7 @@ def backup(home, vscode_root, codex_home, destination, media_root, mountinfo,
             if skipped or scan(path) != before[key]:
                 raise ValueError(tr("ATM_PLUGIN_BACKUP_RESTORE_VSCODE_CHANGED"))
             stored[key] = inventory(stage / key)
-        idle(proc)
+        check_idle()
         if current.resolve(strict=True) != active or any(scan(path) != before[key] for key, path in selected.items()):
             raise ValueError(tr("ATM_PLUGIN_BACKUP_RESTORE_VSCODE_CHANGED"))
         metadata = {"format": "atm-vscode", "schema": 1, "status": "success",
@@ -255,8 +276,34 @@ def publish(replacements):
     return [str(recovery) for _, _, recovery, moved, _ in actions if moved]
 
 
-def restore(source, home, vscode_root, codex_home, dry_run=False, proc=Path("/proc")):
+def repair_staged_codex(payload, home, codex, metadata):
+    """Repair only a verified staging copy, binding recovery records to its final path."""
+    if not list(payload.glob("state_*.sqlite")):
+        return {"status": "no-state-database", "counts": {}, "recovery": None}
+    path = codex_paths.database(home, payload)
+    with closing(codex_paths.connect(path, writable=True)) as db:
+        db.execute("BEGIN IMMEDIATE")
+        try:
+            plan = codex_paths.repair_plan(
+                db, absolute(metadata["source_home"]), home, absolute(metadata["source_codex"]), codex,
+                payload_codex=payload, allow_same_home=True)
+            folder = None
+            if plan["changes"]:
+                folder = codex_paths.backup(path, home, payload, plan, logical_codex=codex, quiet=True)
+                codex_paths.write_changes(db, plan)
+            db.commit()
+        except BaseException:
+            db.rollback()
+            raise
+    return {"status": "repaired" if plan["changes"] else "unchanged", "counts": plan["counts"],
+            "missing_project_directories": plan["missing_project_directories"],
+            "recovery": str(codex / folder.relative_to(payload)) if folder else None}
+
+
+def restore(source, home, vscode_root, codex_home, dry_run=False, proc=Path("/proc"),
+            preserve_codex_paths=False):
     home = directory(home)
+    codex_paths.owned(home, directory=True)
     idle(proc)
     root, obj = load(source)
     if obj.get("system") != platform.system() or obj.get("machine") != platform.machine():
@@ -271,6 +318,10 @@ def restore(source, home, vscode_root, codex_home, dry_run=False, proc=Path("/pr
     selected = {"vscode": target}
     if obj["codex_included"]:
         selected["codex"] = codex
+    changed_home = obj["source_home"] != str(home) or obj["source_codex"] != str(codex)
+    repair = obj["codex_included"] and changed_home and not preserve_codex_paths
+    if repair and (not inside(codex, home) or not inside(absolute(obj["source_codex"]), absolute(obj["source_home"]))):
+        raise ValueError(tr("ATM_PLUGIN_BACKUP_RESTORE_VSCODE_REPAIR_SCOPE"))
     before = {key: scan(path) if path.exists() else None for key, path in selected.items()}
     old_current = os.readlink(current) if current.is_symlink() else None
     sizes = {name: scan(root / name) for name in selected}
@@ -282,16 +333,21 @@ def restore(source, home, vscode_root, codex_home, dry_run=False, proc=Path("/pr
             ancestor = ancestor.parent
         device = ancestor.stat().st_dev
         required = required_space(sizes[name][1], len(sizes[name][0]))
+        if name == "codex" and repair:
+            required += 2 * sum(p.stat().st_size for p in (root / name).glob("state_*.sqlite*")
+                                if p.is_file() and not p.is_symlink()) + 16 * 1024 * 1024
         needs.setdefault(device, [ancestor, 0])[1] += required
     available = {str(path): free_space(path, required) for path, required in needs.values()}
     plan = {"source": str(root), "vscode_target": str(target), "current": str(current),
             "launch": str(current / "bin/code"),
             "codex_target": str(codex) if obj["codex_included"] else None,
             "source_home": obj["source_home"], "target_home": str(home),
-            "paths_preserved": True, "available_bytes": available, "dry_run": dry_run}
-    if obj["source_home"] != str(home) or obj["source_codex"] != str(codex):
-        print(tr("ATM_PLUGIN_BACKUP_RESTORE_VSCODE_OLD_PATHS", source=obj["source_home"], target=str(home)),
-              file=sys.stderr)
+            "paths_preserved": not repair, "codex_path_repair": "staged" if repair else "disabled",
+            "available_bytes": available, "dry_run": dry_run}
+    if changed_home and obj["codex_included"]:
+        message = (tr("ATM_PLUGIN_BACKUP_RESTORE_VSCODE_REPAIR_PLAN", source=obj["source_home"], target=str(home))
+                   if repair else tr("ATM_PLUGIN_BACKUP_RESTORE_VSCODE_OLD_PATHS", source=obj["source_home"], target=str(home)))
+        print(message, file=sys.stderr)
     if dry_run:
         return plan
     containers, replacements = [], []
@@ -306,6 +362,12 @@ def restore(source, home, vscode_root, codex_home, dry_run=False, proc=Path("/pr
             if skipped or inventory(stage / "payload") != obj["inventories"][name]:
                 raise ValueError(tr("ATM_PLUGIN_BACKUP_RESTORE_STAGING_INTEGRITY_FAILED"))
             replacements.append((stage / "payload", path, path.with_name(path.name + suffix)))
+        if repair:
+            payload = next(staged for staged, path, _ in replacements if path == codex)
+            try:
+                plan["codex_path_repair"] = repair_staged_codex(payload, home, codex, obj)
+            except (OSError, ValueError, sqlite3.Error) as error:
+                raise ValueError(tr("ATM_PLUGIN_BACKUP_RESTORE_VSCODE_REPAIR_FAILED", error=error)) from None
         link_stage = Path(tempfile.mkdtemp(prefix=".atm-vscode-link-", dir=vscode))
         containers.append(link_stage)
         (link_stage / "current").symlink_to(target.name)
@@ -321,6 +383,16 @@ def restore(source, home, vscode_root, codex_home, dry_run=False, proc=Path("/pr
                 os.path.lexists(current) and not current.is_symlink()):
             raise ValueError(tr("ATM_PLUGIN_BACKUP_RESTORE_VSCODE_CHANGED"))
         plan["recovery"] = publish(replacements)
+        if repair:
+            result = plan["codex_path_repair"]
+            if result["status"] == "no-state-database":
+                print(tr("ATM_PLUGIN_BACKUP_RESTORE_VSCODE_NO_STATE"), file=sys.stderr)
+            else:
+                counts = result["counts"]
+                print(tr("ATM_PLUGIN_BACKUP_RESTORE_VSCODE_REPAIR_RESULT",
+                         count=sum(n for key, n in counts.items() if key.endswith(".repairable")),
+                         missing=sum(n for key, n in counts.items() if key.endswith(".missing_target"))),
+                      file=sys.stderr)
         return plan
     finally:
         for stage in containers:

@@ -82,7 +82,7 @@ atm_backup_restore_install() {
     if (($# == 0)); then atm_backup_restore_menu; return; fi
     while (($# > 0)); do
         case "$1" in
-            --all-users) args+=(--all-users); shift ;;
+            --all-users|--preserve-codex-paths) args+=("$1"); shift ;;
             --action|--type|--destination|--path|--source|--target|--user|--mount-id)
                 if (($# < 2)); then atm_warn "$(atm_t ATM_PLUGIN_BACKUP_RESTORE_ARGS)"; return 1; fi
                 case "$1" in
@@ -292,6 +292,33 @@ atm_backup_restore_list() {
     if [[ -n "$output" ]]; then printf '%s\n' "$output"; else atm_info "$(atm_t ATM_PLUGIN_BACKUP_RESTORE_NO_BACKUPS)"; fi
 }
 
+atm_backup_restore_vscode_user() {
+    local action="$1" row="" current_user="" home="" name="" choice="" title=""
+    ATM_BACKUP_RESTORE_VSCODE_USER_ARGS=()
+    row="$(atm_backup_restore_state vscode-user)" || return 1
+    IFS=$'\t' read -r current_user home <<< "$row"
+    title=ATM_PLUGIN_BACKUP_RESTORE_VSCODE_BACKUP_USER
+    [[ "$action" == restore ]] && title=ATM_PLUGIN_BACKUP_RESTORE_VSCODE_RESTORE_USER
+    while true; do
+        printf '\n%s\n==============\n1) 👤 %s\nm) %s\nq) %s\n%s ' \
+            "$(atm_t "$title")" "$current_user" "$(atm_t ATM_PLUGIN_BACKUP_RESTORE_MANUAL_USER)" \
+            "$(atm_t ATM_PLUGIN_BACKUP_RESTORE_CANCEL)" "$(atm_t ATM_PLUGIN_BACKUP_RESTORE_USER_CHOICE)"
+        read -r choice || return 1
+        case "$choice" in
+            1) name="$current_user" ;;
+            m|M)
+                printf '%s ' "$(atm_t ATM_PLUGIN_BACKUP_RESTORE_USERNAME)"
+                read -r name || return 1
+                [[ -n "$name" ]] || continue ;;
+            ''|q|Q) return 1 ;;
+            *) atm_warn "$(atm_t ATM_ERR_INVALID_OPTION)"; continue ;;
+        esac
+        atm_backup_restore_state vscode-user --user "$name" >/dev/null || continue
+        ATM_BACKUP_RESTORE_VSCODE_USER_ARGS=(--user "$name")
+        return 0
+    done
+}
+
 atm_backup_restore_vscode_menu() {
     local choice="" source=""
     while true; do
@@ -302,13 +329,16 @@ atm_backup_restore_vscode_menu() {
         read -r choice || return 0
         case "$choice" in
             1)
+                atm_backup_restore_vscode_user backup || continue
                 atm_backup_restore_select_destination || continue
-                atm_backup_restore_run backup-vscode "${ATM_BACKUP_RESTORE_DESTINATION_ARGS[@]}" || true ;;
+                atm_backup_restore_run backup-vscode "${ATM_BACKUP_RESTORE_VSCODE_USER_ARGS[@]}" \
+                    "${ATM_BACKUP_RESTORE_DESTINATION_ARGS[@]}" || true ;;
             2)
+                atm_backup_restore_vscode_user restore || continue
                 printf '%s ' "$(atm_t ATM_PLUGIN_BACKUP_RESTORE_VSCODE_SOURCE)"
                 read -r source || return 0
                 [[ -n "$source" ]] || continue
-                atm_backup_restore_run restore-vscode --source "$source" || true ;;
+                atm_backup_restore_run restore-vscode --source "$source" "${ATM_BACKUP_RESTORE_VSCODE_USER_ARGS[@]}" || true ;;
             ''|0|b|B|q|Q) return 0 ;;
             *) atm_warn "$(atm_t ATM_ERR_INVALID_OPTION)" ;;
         esac

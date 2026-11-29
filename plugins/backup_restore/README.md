@@ -62,9 +62,30 @@ snapshot; live databases and changing application files may be inconsistent.
 ### VS Code And Codex
 
 Option **4** opens **Create full backup (current)** and **Restore full backup**.
+Each action first offers the current OS account, a manual username, or Cancel:
+
+```text
+User selection to Backup VS Code / User selection to Restore VS Code
+==============
+1) CURRENT_USERNAME
+m) Manual username
+q) Cancel
+```
+
+Names and home directories come from the OS account database, not a hardcoded
+`/home/USERNAME` or the `USER` environment variable. For the current account,
+the configured home/VS Code/Codex roots below remain supported. A different
+backup account uses its actual home plus `Apps/vscode` and `.codex`, and must be
+readable with your normal permissions. The backup destination still belongs to
+the account running ATM. **Restore must run while logged in as the selected
+account.** ATM does not use sudo or change file ownership to impersonate it.
+There is no All users option in this application-specific picker.
+
 Use a separate terminal: close VS Code and every Codex CLI/desktop instance first.
-The helper checks same-user Linux processes, rejects sockets/FIFOs/devices, and
+The helper checks the selected user's Linux processes, rejects sockets/FIFOs/devices, and
 rechecks before publishing. It never terminates applications or deletes sockets.
+Restricted executable links fall back to process names; an unidentifiable live
+process still blocks the operation.
 Process detection covers known executable names, not every renamed/wrapped
 process; keep applications closed and do not edit files during the operation.
 
@@ -86,7 +107,7 @@ manual path. Source/destination overlap, symlinked roots, unavailable devices an
 insufficient space are refused. Private staging and SHA-256 inventories detect
 copy/content failures before publication. Only ordinary files, directories and
 symlinks are supported; symlinks are preserved without copying their targets.
-File bytes are preserved; ownership follows the restoring user and privileged
+Backup file bytes are preserved; ownership follows the restoring user and privileged
 mode bits are stripped. ACLs, xattrs, OS keyrings, external project files and
 system packages are not part of this application backup. Use a filesystem that
 supports Linux file modes and symlinks.
@@ -114,19 +135,39 @@ trigger rollback. SIGKILL, power loss and concurrent filesystem changes cannot b
 made atomic across the two roots; retain the source backup and inspect recovery
 paths after an interruption. Failed staging can leave empty parent directories.
 
-**First cross-user test: preserve original paths.** Moving from `/home/php` to
-`/home/atomy` does not rewrite conversation text, JSON, SQLite, configuration or
-symlinks inside the payload. ATM warns about the changed home/Codex location.
-Chat visibility, old workspace paths, credentials and extension compatibility
-must be tested manually. Reauthentication or a future targeted metadata migration
-may be needed; this option does not promise that Codex chats will immediately
-appear on another computer. Do not replace old path strings globally.
+**Cross-user Codex path repair is automatic after restore confirmation.** The
+source home and Codex location come from `atm-vscode-backup.json`; the target
+comes from the selected account and configured paths. Existing schema-1 backups
+remain supported. No source username needs to be typed or built into the code.
 
-After diagnosing old absolute SQLite references, an optional standalone
-[Codex path repair tool](../../scripts/CODEX-PATH-REPAIR.md) can adapt selected
-metadata on the destination computer. It previews by default, backs up SQLite
-before updates, leaves missing files unchanged and supports metadata-only undo.
-This is a separate manual step; the plugin's preserve-original restore is unchanged.
+Before replacing the destinations, ATM uses the validated repair engine on the
+temporary Codex copy. It updates only `threads.rollout_path`, `threads.cwd` and
+optional `project_roots.path`. Session references are changed only if the staged
+file or its exact `.jsonl.zst` sibling exists, preserving the logical filename.
+Project paths are changed only if the rebased destination directory exists.
+Missing targets stay unchanged and are counted in the result. No empty session
+files or project directories are invented. A missing state database is reported;
+ambiguous databases, unfamiliar schemas or SQL failures stop publication.
+
+Before changing SQL metadata, a private SQLite snapshot (including committed WAL)
+and reversible change records are stored under the restored Codex directory's
+`path-repair-backups/DATE-ID/`. The `codex_path_repair` result lists counts, missing
+project directories and the recovery path. Conversation content, IDs, auth,
+configuration, JSONL/Zstandard files, session indices and `thread_history_*.sqlite`
+are **not rewritten**. The original full backup stays untouched. This does not
+merge histories or guarantee authentication/extension compatibility on a new host.
+
+Automatic repair requires source and destination Codex directories inside their
+respective homes. Custom external SQLite locations are not migrated. Use
+`--preserve-codex-paths` for an explicit file-preserving restore without metadata
+repair, or for a layout that requires separate investigation. No automatic
+fallback hides a repair failure. A no-write dry-run validates files, paths and
+capacity, but defers SQLite schema/repair validation to staging after consent.
+
+The [Codex path repair CLI](../../scripts/CODEX-PATH-REPAIR.md) remains available
+for metadata-only undo and explicit project mappings when layouts differ beyond
+the account name. Its engine ships inside the plugin as `codex_paths.py`, so
+independently downloaded plugins do not depend on a checkout's `scripts` folder.
 
 Restore refuses OS/CPU architecture mismatches. Matching them does not guarantee
 compatible host libraries. It does not launch VS Code/Codex, install dependencies,
@@ -142,6 +183,12 @@ atm install backup_restore --action backup-vscode
 # On the destination computer, use the complete snapshot folder:
 atm --dry-run install backup_restore --action restore-vscode --source /mnt/backup/atm-vscode-DATE-ID
 atm install backup_restore --action restore-vscode --source /mnt/backup/atm-vscode-DATE-ID
+
+# Explicit account (the interactive menu provides the same choice):
+atm install backup_restore --action backup-vscode --user "$(id -un)"
+
+# Optional: restore files without automatically adapting Codex metadata:
+atm install backup_restore --action restore-vscode --source /mnt/backup/atm-vscode-DATE-ID --preserve-codex-paths
 ```
 
 All actions still require confirmation, except no-write dry-run. Do not overwrite
@@ -360,6 +407,7 @@ all 11 supported runtime languages.
 bash -n plugins/backup_restore/plugin.sh
 bash plugins/backup_restore/tests/test_lifecycle.sh
 python3 -B -m unittest discover -s plugins/backup_restore/tests -p 'test_*.py' -v
+python3 -B -m unittest discover -s scripts/tests -p 'test_codex_repair_paths.py' -v
 ```
 
 Tests use disposable directories, never real personal files. Real environment

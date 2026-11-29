@@ -7,19 +7,33 @@ import json
 import os
 from pathlib import Path
 import sqlite3
+import subprocess
+import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest import mock
 
 
-SCRIPT = Path(__file__).resolve().parents[1] / "codex_repair_paths.py"
+SCRIPT = Path(__file__).resolve().parents[2] / "plugins/backup_restore/codex_paths.py"
 SPEC = importlib.util.spec_from_file_location("codex_repair_paths", SCRIPT)
 repair = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(repair)
 
 
 class CodexRepairTests(unittest.TestCase):
+    def test_manual_entry_points_share_help_without_runtime_dependencies(self):
+        wrapper = SCRIPT.parents[2] / "scripts/codex_repair_paths.py"
+        outputs = []
+        for entry in (SCRIPT, wrapper):
+            result = subprocess.run([sys.executable, "-B", str(entry), "--help"],
+                                    cwd="/tmp", capture_output=True, text=True, timeout=10)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("--old-home", result.stdout)
+            self.assertIn("--undo", result.stdout)
+            outputs.append(" ".join(result.stdout.replace(entry.name, "ENTRY").split()))
+        self.assertEqual(outputs[0], outputs[1])
+
     def setUp(self):
         temp = tempfile.TemporaryDirectory(prefix="atm-codex-repair-")
         self.addCleanup(temp.cleanup)

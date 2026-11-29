@@ -56,7 +56,7 @@ Desktop apps: ~/.local/share/applications
 | AI Tools | `ai` | `0.0.1` | Install Hermes, Ollama, and PicoClaw AI tools. |
 | [Node.js](plugins/node/README.md) | `node` | `0.0.1` | Manage portable Node.js releases or install the system APT package; identify ATM, user-local and system versions. |
 | [Trivy](plugins/trivy/README.md) | `trivy` | `0.0.1` | Choose a verified portable binary or the official Docker image, with dynamic stable-release lookup. |
-| [ATM - Backup & Restore](plugins/backup_restore/README.md) | `backup_restore` | `0.0.1` | Selected/all-user backups, Apps archives, and full active VS Code + Codex backup/restore; mounted-device selection and retained recovery copies. |
+| [ATM - Backup & Restore](plugins/backup_restore/README.md) | `backup_restore` | `0.0.1` | Selected/all-user backups, Apps archives, and full active VS Code + Codex backup/restore with account selection and automatic Codex path repair; mounted-device selection and retained recovery copies. |
 | [spotatui](plugins/spotatui/README.md) | `spotatui` | `0.0.1` | Portable music player with yt-dlp/EJS, FFmpeg and JavaScript runtime checks before installation. |
 | [REA: Reverse Engineer Anything](plugins/rea/README.md) | `rea` | `0.0.1` | Install, update and remove REA in an ATM/custom directory; check dependencies and ask before installing missing prerequisites. |
 | [Secrets](plugins/secrets/README.md) | `secrets` | `0.0.1` | Install, update, open and remove GNOME Secrets in ATM or Default (system Flatpak) mode; preserve vaults and app data. Requires host Flatpak; ATM mode is not fully portable. |

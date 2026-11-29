@@ -535,7 +535,7 @@ def list_backups(destination):
 def main():
     parser = argparse.ArgumentParser(description=tr("ATM_PLUGIN_BACKUP_RESTORE_HELP_DESCRIPTION"))
     parser.add_argument("action", choices=("backup", "restore", "list", "verify", "users", "devices", "backup-users",
-                                          "apps-size", "backup-apps", "backup-vscode", "restore-vscode"))
+                                          "apps-size", "backup-apps", "backup-vscode", "restore-vscode", "vscode-user"))
     parser.add_argument("--home", default=str(Path.home()))
     parser.add_argument("--destination")
     parser.add_argument("--home-base", default="/home")
@@ -552,22 +552,33 @@ def main():
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--vscode-root")
     parser.add_argument("--codex-home")
+    parser.add_argument("--preserve-codex-paths", action="store_true")
     args = parser.parse_args()
     os.umask(0o077)
     try:
-        if args.action in ("backup-vscode", "restore-vscode"):
+        if args.preserve_codex_paths and args.action != "restore-vscode":
+            raise ValueError(tr("ATM_PLUGIN_BACKUP_RESTORE_ARGS"))
+        if args.action in ("backup-vscode", "restore-vscode", "vscode-user"):
             import vscode_backup
-            if args.user or args.all_users or args.path or args.target or not args.vscode_root or not args.codex_home:
+            entry, home = vscode_backup.account(args.user, args.home, args.action == "restore-vscode")
+            if args.action == "vscode-user":
+                print(f"{entry.pw_name}\t{home}")
+                return 0
+            if args.all_users or args.path or args.target or not args.vscode_root or not args.codex_home:
                 raise ValueError(tr("ATM_PLUGIN_BACKUP_RESTORE_ARGS"))
+            vscode_root = args.vscode_root if entry.pw_uid == os.getuid() else home / "Apps/vscode"
+            codex_home = args.codex_home if entry.pw_uid == os.getuid() else home / ".codex"
             if args.action == "backup-vscode":
                 if args.source:
                     raise ValueError(tr("ATM_PLUGIN_BACKUP_RESTORE_ARGS"))
-                result = vscode_backup.backup(args.home, args.vscode_root, args.codex_home, args.destination,
+                result = vscode_backup.backup(home, vscode_root, codex_home, args.destination,
                                                args.media_root, args.mountinfo, args.mount_id, args.dry_run)
             else:
                 if not args.source:
                     raise ValueError(tr("ATM_PLUGIN_BACKUP_RESTORE_VSCODE_INVALID"))
-                result = vscode_backup.restore(args.source, args.home, args.vscode_root, args.codex_home, args.dry_run)
+                result = vscode_backup.restore(args.source, home, vscode_root, codex_home, args.dry_run,
+                                               preserve_codex_paths=args.preserve_codex_paths)
+            result["user"] = entry.pw_name
             print(json.dumps(result, indent=2))
             return 0
         if args.action in ("apps-size", "backup-apps"):
