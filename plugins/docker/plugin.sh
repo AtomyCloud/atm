@@ -416,12 +416,24 @@ atm_docker_write_manifest() {
         "ATM_DOCKER_CHANNEL=${ATM_DOCKER_CHANNEL:-stable}"
 }
 
+atm_docker_engine_apt_helper() {
+    ATM_LANG="${ATM_LANG:-en-us}" python3 -B "${BASH_SOURCE[0]%/*}/engine.py" "$@"
+}
+
+atm_docker_engine_apt_elevated() {
+    local command_text=""
+    printf -v command_text 'env ATM_LANG=%q python3 -B %q %q --channel %q' \
+        "${ATM_LANG:-en-us}" "${BASH_SOURCE[0]%/*}/engine.py" "$1" "${ATM_DOCKER_CHANNEL:-stable}"
+    atm_docker_run_elevated "$command_text"
+}
+
 atm_docker_install_engine() {
     local script_url="${ATM_DOCKER_INSTALL_SCRIPT_URL:-https://get.docker.com/}"
     local channel="${ATM_DOCKER_CHANNEL:-stable}"
     local target_user=""
     local service_name="${ATM_DOCKER_SERVICE_NAME:-docker}"
     local group_name="${ATM_DOCKER_GROUP:-docker}"
+    local answer="" command_text=""
 
     target_user="$(atm_docker_target_user)"
 
@@ -431,12 +443,30 @@ atm_docker_install_engine() {
         atm_require_commands curl
     fi
 
-    atm_docker_stop_running || atm_fail "$(atm_t ATM_PLUGIN_DOCKER_STOP_FAILED)"
-    atm_docker_run_elevated "curl -fsSL '$script_url' | CHANNEL='$channel' sh"
-    atm_docker_run_elevated "usermod -aG '$group_name' '$target_user'"
+    if command -v apt-get >/dev/null 2>&1; then
+        atm_require_commands python3 dpkg
+        atm_docker_engine_apt_helper plan --channel "$channel" \
+            || atm_fail "$(atm_t ATM_PLUGIN_DOCKER_ENGINE_FAILED)"
+        printf '%s\n' "$(atm_t ATM_PLUGIN_DOCKER_ENGINE_APT_PLAN)"
+        if [[ "${ATM_DRY_RUN:-0}" != 1 ]]; then
+            printf '%s ' "$(atm_t ATM_PLUGIN_DOCKER_ENGINE_CONFIRM)"
+            read -r answer || return 0
+            case "$answer" in y|Y|yes|YES) ;; *) return 0 ;; esac
+        fi
+        atm_docker_engine_apt_elevated prepare || atm_fail "$(atm_t ATM_PLUGIN_DOCKER_ENGINE_FAILED)"
+        atm_docker_stop_running || atm_fail "$(atm_t ATM_PLUGIN_DOCKER_STOP_FAILED)"
+        atm_docker_engine_apt_elevated install || atm_fail "$(atm_t ATM_PLUGIN_DOCKER_ENGINE_FAILED)"
+    else
+        atm_docker_stop_running || atm_fail "$(atm_t ATM_PLUGIN_DOCKER_STOP_FAILED)"
+        printf -v command_text 'set -o pipefail; curl -fsSL %q | CHANNEL=%q sh' "$script_url" "$channel"
+        atm_docker_run_elevated "$command_text" || atm_fail "$(atm_t ATM_PLUGIN_DOCKER_ENGINE_FAILED)"
+    fi
+    printf -v command_text 'usermod -aG %q %q' "$group_name" "$target_user"
+    atm_docker_run_elevated "$command_text" || atm_fail "$(atm_t ATM_PLUGIN_DOCKER_ENGINE_FAILED)"
 
     if command -v systemctl >/dev/null 2>&1 || [[ "${ATM_DRY_RUN:-0}" == "1" ]]; then
-        atm_docker_run_elevated "systemctl enable --now '$service_name'"
+        printf -v command_text 'systemctl enable --now %q' "$service_name"
+        atm_docker_run_elevated "$command_text" || atm_fail "$(atm_t ATM_PLUGIN_DOCKER_ENGINE_FAILED)"
     else
         atm_warn "$(atm_t ATM_PLUGIN_DOCKER_SYSTEMCTL_NOT_FOUND)"
     fi

@@ -516,7 +516,7 @@ b) Back
 q) Exit
 ```
 
-Docker Engine uses the official installer. Compose installs the latest official standalone binary into `/usr/local/bin/docker-compose`. Desktop offers the five latest Linux DEB releases or a custom version, complete removal, and sign-in prerequisites; browser authentication remains interactive. Install/update checks stop running local Docker services before replacing packages. Install ALL remains a placeholder.
+Docker Engine uses an explicit official APT repository on Ubuntu/Zorin and Debian, with configuration backups, confirmation and dependency simulation before stopping services; non-APT systems retain the official installer. Compose installs the latest official standalone binary into `/usr/local/bin/docker-compose`. Desktop offers the five latest Linux DEB releases or a custom version, complete removal, and sign-in prerequisites; browser authentication remains interactive. Install/update checks stop running local Docker services before replacing packages. Install ALL remains a placeholder. See the [Docker plugin guide](plugins/docker/README.md#docker-engine-on-apt) for repository checks and recovery limits.
 
 Option **7** manages images in the active Docker daemon without stopping it:
 

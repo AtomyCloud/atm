@@ -170,10 +170,11 @@ printf 'PASS main and Desktop menus route to sign-in setup\n'
     atm_docker_desktop_version() { printf '0.0.0\n'; }
     atm_docker_require_desktop_platform() { :; }
     atm_docker_write_manifest() { :; }
+    atm_docker_engine_apt_helper() { printf 'APT_PLAN\n'; }
     output="$(atm_docker_install_desktop 4.96.3 2>&1)"
     [[ "$output" == *STOP_HOOK*'apt-get install -y --allow-downgrades'* ]]
     output="$(atm_docker_install_engine 2>&1)"
-    [[ "$output" == *STOP_HOOK*'curl -fsSL'* ]]
+    [[ "$output" == *APT_PLAN*'prepare --channel stable'*STOP_HOOK*'install --channel stable'* ]]
     output="$(atm_docker_uninstall_desktop <<< y 2>&1)"
     [[ "$output" == *STOP_HOOK*'apt-get purge -y docker-desktop'* ]]
     atm_docker_stop_running() { return 23; }
