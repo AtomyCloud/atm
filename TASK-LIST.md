@@ -5,11 +5,12 @@ in one canonical component record per permanent ID. Generated from
 `skills/task-list.md` on 2026-11-30 (patch v0.0.1-L8.1). Maintenance now uses the
 globally installed `atomy-task-list` skill. The index is at the repository root;
 component details remain private local files in `internal-docs/`, unavailable
-from a public GitHub checkout. Planning update: 2026-12-11, v0.0.1-L8.2.
+from a public GitHub checkout. Implementation update: 2026-12-11, v0.0.1-L9.
 
 ## Current State
 
 - Active development branch: `v0.0.1`; runtime/plugin versions unchanged.
+- Git / Git LFS plugin v0.0.1-L9: implemented; automated checks passed, human acceptance Pending.
 - Docker Engine correction v0.0.1-L8: **Stable; tested and approved** on 2026-11-30.
 - Native Linux amd64 CORE milestone: **Complete / Stable**; this is v0.0.2 history.
 - Native plugin milestone: **13/16 original plugins**; remaining migration **Pending,
@@ -87,7 +88,7 @@ from a public GitHub checkout. Planning update: 2026-12-11, v0.0.1-L8.2.
 
 | Permanent ID | Legacy reference | Task | Current status |
 | --- | --- | --- | --- |
-| [TASK-33d87392a7](internal-docs/tasks/git.md#task-33d87392a7) | None | Git plugin: Git LFS Install / Remove | Pending; planning only |
+| [TASK-33d87392a7](internal-docs/tasks/git.md#task-33d87392a7) | None | Git plugin: Git LFS Install / Remove | Implemented; automated checks passed; human acceptance Pending |
 
 ### Other Legacy Plugins
 
